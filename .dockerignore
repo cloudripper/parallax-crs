@@ -1,0 +1,15 @@
+# The build context is the repository root (oss-crs/crs.yaml): keep it small.
+.git/
+.claude/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.venv/
+**/*.egg-info/
+generated/
+submissions/
+targets/
+.env*
+# a cull home or credentials must never enter the context
+**/.netrc
+**/*.token

@@ -1,0 +1,15 @@
+__pycache__
+*.egg-info
+
+# Python build artifacts (from `pip install .` / `pip wheel`)
+build/
+dist/
+*.whl
+
+
+# libFuzzer artifacts from local test runs
+crash-*
+leak-*
+timeout-*
+oom-*
+slow-unit-*

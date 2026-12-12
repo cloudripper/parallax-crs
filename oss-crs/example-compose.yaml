@@ -1,0 +1,43 @@
+# An example OSS-CRS compose file for the ParallaxCRS finder.
+# configs/finder-parallax.yaml is the compose file scripts/run-finder.sh uses.
+#
+# LLM access, one of:
+#   - LiteLLM (internal): uncomment llm_config below and point config_path at a
+#     LiteLLM config (configs/litellm-config.yaml is one); export the upstream
+#     provider key it names.
+#   - Claude Code OAuth: leave llm_config unset and export
+#     CLAUDE_CODE_OAUTH_TOKEN on the host (`claude setup-token`); oss-crs/crs.yaml
+#     passes it through.
+
+run_env: local
+docker_registry: local
+
+oss_crs_infra:
+  cpuset: "0-1"
+  memory: "8G"
+
+# llm_config:
+#   litellm:
+#     mode: internal
+#     internal:
+#       config_path: /absolute/path/to/litellm-config.yaml
+
+crs-finder-parallax:
+  source:
+    local_path: /path/to/parallax-crs          # the repository root (oss-crs/crs.yaml)
+    # or let OSS-CRS clone it:
+    # url: https://github.com/cloudripper/parallax-crs.git
+    # ref: main
+  cpuset: "2-7"                                # UPDATE: available CPU cores
+  memory: "16G"                                # UPDATE: available memory
+  llm_budget: 10                               # LLM budget in USD (LiteLLM mode)
+  additional_env:
+    # Override any knob oss-crs/crs.yaml documents, e.g. the model:
+    ANTHROPIC_MODEL: claude-opus-4-8
+    # cull-core settings, passed to cull unchanged (docs/cull.md). Optional:
+    # leave them out and cull's defaults run.
+    # CULL_PACKS: "mypacks=github:example/cull-packs@<commit>"
+    # CULL_FRONTENDS: "myfront=github:example/cull-frontends@<commit>"
+    # CULL_CONFIG: cull/packs.toml             # relative to the repository root
+    # Credentials never go here: CULL_GITHUB_TOKEN, CULL_REGISTRIES_AUTH and
+    # CULL_NETRC come from the host .env (docs/cull.md).

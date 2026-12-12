@@ -1,0 +1,10 @@
+# The oss-crs registry entry for the ParallaxCRS finder. Copy it into
+# ossf/oss-crs as registry/crs-finder-parallax.yaml. oss-crs clones the
+# repository and reads oss-crs/crs.yaml at its root.
+name: crs-finder-parallax
+description: "ParallaxCRS bug finder: cc-fuzzer + cull-core candidates + Claude Code agent"
+type:
+  - bug-finding
+source:
+  url: https://github.com/cloudripper/parallax-crs.git
+  ref: main

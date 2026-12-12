@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cc-fuzzer-crc"
+version = "1.0.0"
+description = "Adapter between cc-fuzzer-core, cull-core and OSS-CRS for the ParallaxCRS finder and patcher"
+requires-python = ">=3.10"
+license = "MIT"
+# The images pin cc-fuzzer-core to its v1.0.0 tag (CC_FUZZER_PIP in the
+# Dockerfiles) and install it first; this floor only says what the adapter
+# was written for.
+dependencies = ["cc-fuzzer-core>=1.0.0"]   # triage screen/cause, rank_key, sweep, hygiene
+
+[project.optional-dependencies]
+cull = ["cull-core>=1.0.0"]         # public cull-core: `scan --offline`, `rerank --diff`, `check`
+
+[project.scripts]
+crc-run-pov-oracle = "cc_fuzzer_crc.oracle:main"
+crc-promote-pov = "cc_fuzzer_crc.promote:main"
+crc-known-bugs = "cc_fuzzer_crc.promote:known_main"
+crc-gate-hook = "cc_fuzzer_crc.gatehook:main"
+crc-dedup-hook = "cc_fuzzer_crc.hosthooks:dedup_main"
+crc-sweep-gate = "cc_fuzzer_crc.hosthooks:sweep_gate_main"
+crc-governor-hook = "cc_fuzzer_crc.hosthooks:governor_main"
+crc-orchestrate-gate = "cc_fuzzer_crc.hosthooks:orchestrate_gate_main"
+crc-worker-brief = "cc_fuzzer_crc.hosthooks:worker_brief_main"
+crc-worker-stop = "cc_fuzzer_crc.hosthooks:worker_stop_main"
+crc-escalate = "cc_fuzzer_crc.hosthooks:escalate_main"
+crc-orchestrate-stop = "cc_fuzzer_crc.hosthooks:orchestrate_stop_main"
+crc-patch-build = "cc_fuzzer_crc.runners:build_main"
+crc-patch-pov = "cc_fuzzer_crc.runners:pov_main"
+crc-patch-test = "cc_fuzzer_crc.runners:test_main"
+crc-patch-validate = "cc_fuzzer_crc.patchsel:validate_main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

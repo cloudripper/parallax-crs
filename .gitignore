@@ -1,0 +1,4 @@
+third_party/
+generated/
+__pycache__/
+.env

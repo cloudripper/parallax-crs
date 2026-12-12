@@ -1,0 +1,132 @@
+#!/bin/bash
+#
+# CodeQL build: create a CodeQL database by tracing the project compile, for
+# semantic code queries (data-flow, taint, call graphs, call sites). Output
+# path must match the `codeql-build` step in oss-crs/crs.yaml.
+#
+set -e
+
+# This CRS targets C/C++; the CodeQL extractor language is always cpp.
+ql_lang=cpp
+
+db="$OUT/codeql/db"
+rm -rf "$db"
+mkdir -p "$(dirname "$db")"
+
+# CodeQL runs the build --command from --source-root, but oss-fuzz build.sh
+# expects to run from the project WORKDIR (e.g. /src/jq, where ./configure and
+# the Makefile live) — running `compile` from /src breaks autoreconf/configure.
+# Capture the inherited WORKDIR now (before CodeQL chdirs) and cd back to it in
+# a wrapper so the build runs exactly as the default `compile_target` does,
+# while keeping $SRC as the DB source root so all compiled TUs are captured.
+workdir="$PWD"
+wrapper="$(mktemp)"
+cat > "$wrapper" <<EOF
+#!/bin/bash
+set -e
+cd "$workdir"
+exec compile
+EOF
+chmod +x "$wrapper"
+
+# The build runs under the CodeQL tracer, which observes every compiler
+# invocation to extract the database. The instrumented binaries the build
+# produces are discarded (we keep only the DB), but the build must succeed for
+# extraction to complete. --overwrite keeps the step idempotent on rebuilds.
+# No database (the traced build failed, or extraction did) does not fail the
+# target build: both outputs are marked skipped, and the finder runs without
+# cull's cards (the fuzzer and the agent still run).
+no_database() {
+  echo "[compile_codeql] $1; no CodeQL database or cull scan (the run goes on without them)" >&2
+  libCRS skip-build-output codeql
+  libCRS skip-build-output cull
+  exit 0
+}
+codeql database create "$db" \
+  --language="$ql_lang" \
+  --source-root="$SRC" \
+  --command="$wrapper" \
+  --overwrite || no_database "codeql database create failed"
+
+# Sanity: a usable DB has a populated db-<lang> directory with TRAP/relations.
+if [ ! -d "$db/db-$ql_lang" ]; then
+  no_database "CodeQL database missing db-$ql_lang dir; extraction failed"
+fi
+
+libCRS submit-build-output "$db" codeql
+
+# --- cull: rank bug candidates from the same database -----------------------
+# The scan runs here, with every core, so its ranking, cards and input hints
+# are ready when the run starts: the fuzzer starts with cull's dictionary and
+# the agent's first round has cards. Run in the finder instead (deferred), it
+# shares the cores with the fuzzer and takes 3-4x as long, and may not land
+# at all on a short run.
+# CRC_CULL_PHASE=run defers it; the finder also scans when this one failed.
+# Full scan, no diff (the build phase has none; the finder re-ranks at boot).
+# Budget CULL_BUDGET_S (default 4500 s), a cap: wireshark's write evidence
+# alone needs ~2,560 s at 12 cores, so a smaller budget leaves it no
+# candidates at all; a target that finishes sooner is unaffected. The disk
+# cache (CULL_DISK_CACHE_MB, default 10000) is capped because uncapped CodeQL
+# grows it past 33 GB on wireshark and fills the disk.
+# No --escalate: it spends model tokens and breaks byte-identical reruns.
+# A failed scan does not fail the build: the cull output always carries
+# status.json saying what happened, and the finder runs without cull when
+# full.sarif is absent. A missing cull or home does fail it (below).
+cull_out="$OUT/cull"
+rm -rf "$cull_out"
+mkdir -p "$cull_out"
+cull_status() {
+  printf '{"schema":"crc-cull-status/v1","ok":%s,"reason":"%s","seconds":%s}\n' \
+    "$1" "$2" "$3" > "$cull_out/status.json"
+}
+# cull-core scans offline from the home the prepare phase fetched (CULL_HOME,
+# `cull fetch --locked --strict`). A missing cull or an incomplete home is a
+# broken image, not a target problem: it fails this step, loudly, instead of
+# letting the run go on without cards.
+if ! command -v cull >/dev/null 2>&1; then
+  echo "[compile_codeql] ERROR: cull is not installed in this image" >&2
+  exit 1
+fi
+if ! cull check --offline --strict > "$cull_out/preflight.txt" 2>&1; then
+  echo "[compile_codeql] ERROR: cull's home (${CULL_HOME:-unset}) is incomplete for an offline scan:" >&2
+  cat "$cull_out/preflight.txt" >&2
+  exit 1
+fi
+if [[ "${CRC_CULL_PHASE:-build}" == "run" ]]; then
+  cull_status false "deferred to the finder (CRC_CULL_PHASE=run)" 0
+else
+  ram_mb=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) * 3 / 4 / 1024 ))
+  (( ram_mb > 16000 )) && ram_mb=16000
+  jobs=$(nproc 2>/dev/null || echo 4)
+  t0=$SECONDS
+  # --exit-zero: 0 whenever the SARIF was written (a proven bug is not a
+  # failure here); 2 is still an error. --dropped-out keeps every record the
+  # SARIF leaves out, with its reason, for the audit trail.
+  rc=0
+  # cull's extra candidate packs (CRC_CULL_EXTRA, space-separated names of
+  # packs in the home's lock, or local paths; default none). Offline, an
+  # unknown name exits 2. cull-core has no built-in redos set: add one as a
+  # pack with CULL_PACKS and name it here.
+  extra=()
+  for e in ${CRC_CULL_EXTRA-}; do extra+=(--extra-queries "$e"); done
+  # which cull ran, logged with each scan (stderr and the scan log)
+  cull version --json 2>&1 | tee "$cull_out/version.json" "$cull_out/scan.log" >&2
+  cull scan --offline --flow-source codeql --codeql-db "$db" \
+    --format sarif-bug-candidates --budget "${CULL_BUDGET_S:-4500}" \
+    --ram "$ram_mb" --disk-cache "${CULL_DISK_CACHE_MB:-10000}" --jobs "$jobs" --without flow-steps --quiet --exit-zero "${extra[@]}" \
+    --dropped-out "$cull_out/dropped.jsonl" \
+    --out "$cull_out/full.sarif" "$SRC" 2>> "$cull_out/scan.log" || rc=$?
+  if [[ $rc -ne 0 || ! -s "$cull_out/full.sarif" ]]; then
+    echo "[compile_codeql] cull scan failed (exit $rc, see cull/scan.log); the finder falls back" >&2
+    rm -f "$cull_out/full.sarif"
+    cull_status false "scan failed (exit $rc)" $((SECONDS - t0))
+  elif ! cull check "$cull_out/full.sarif" > "$cull_out/check.txt" 2>&1; then
+    # a SARIF that breaks cull's own contract is not handed to the finder
+    echo "[compile_codeql] cull check failed (see cull/check.txt)" >&2
+    mv "$cull_out/full.sarif" "$cull_out/full.rejected.sarif"
+    cull_status false "cull check failed" $((SECONDS - t0))
+  else
+    cull_status true "scanned and checked" $((SECONDS - t0))
+  fi
+fi
+libCRS submit-build-output "$cull_out" cull

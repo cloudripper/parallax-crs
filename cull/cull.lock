@@ -1,0 +1,154 @@
+{
+ "codeql": "2.25.6",
+ "cull_core": "1.0.0",
+ "frontends": [],
+ "lock_version": 1,
+ "packs": [
+  {
+   "default": true,
+   "dependencies": {
+    ".": {
+     "codeql/cpp-queries": "1.6.4 (bundled)",
+     "codeql/java-queries": "1.11.4 (bundled)"
+    }
+   },
+   "families": [],
+   "installed_sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "kind": "candidates",
+   "language": "cpp",
+   "name": "cpp-security-extended",
+   "path": "packs/file-standard-332ea50d174d/cpp-security-extended.qls",
+   "resolved": "file",
+   "root": "packs/file-standard-332ea50d174d",
+   "sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "source": "file:../qlpacks/standard",
+   "subpath": "cpp-security-extended.qls",
+   "version": "1.0.0"
+  },
+  {
+   "default": true,
+   "dependencies": {
+    ".": {
+     "codeql/cpp-queries": "1.6.4 (bundled)",
+     "codeql/java-queries": "1.11.4 (bundled)"
+    }
+   },
+   "families": [],
+   "installed_sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "kind": "candidates",
+   "language": "java",
+   "name": "java-security-extended",
+   "path": "packs/file-standard-332ea50d174d/java-security-extended.qls",
+   "resolved": "file",
+   "root": "packs/file-standard-332ea50d174d",
+   "sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "source": "file:../qlpacks/standard",
+   "subpath": "java-security-extended.qls",
+   "version": "1.0.0"
+  },
+  {
+   "default": false,
+   "dependencies": {
+    ".": {
+     "codeql/cpp-queries": "1.6.4 (bundled)",
+     "codeql/java-queries": "1.11.4 (bundled)"
+    }
+   },
+   "families": [],
+   "installed_sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "kind": "candidates",
+   "language": "cpp",
+   "name": "cpp-code-scanning",
+   "path": "packs/file-standard-332ea50d174d/cpp-code-scanning.qls",
+   "resolved": "file",
+   "root": "packs/file-standard-332ea50d174d",
+   "sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "source": "file:../qlpacks/standard",
+   "subpath": "cpp-code-scanning.qls",
+   "version": "1.0.0"
+  },
+  {
+   "default": false,
+   "dependencies": {
+    ".": {
+     "codeql/cpp-queries": "1.6.4 (bundled)",
+     "codeql/java-queries": "1.11.4 (bundled)"
+    }
+   },
+   "families": [],
+   "installed_sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "kind": "candidates",
+   "language": "cpp",
+   "name": "cpp-security-experimental",
+   "path": "packs/file-standard-332ea50d174d/cpp-security-experimental.qls",
+   "resolved": "file",
+   "root": "packs/file-standard-332ea50d174d",
+   "sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "source": "file:../qlpacks/standard",
+   "subpath": "cpp-security-experimental.qls",
+   "version": "1.0.0"
+  },
+  {
+   "default": false,
+   "dependencies": {
+    ".": {
+     "codeql/cpp-queries": "1.6.4 (bundled)",
+     "codeql/java-queries": "1.11.4 (bundled)"
+    }
+   },
+   "families": [],
+   "installed_sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "kind": "candidates",
+   "language": "cpp",
+   "name": "cpp-security-and-quality",
+   "path": "packs/file-standard-332ea50d174d/cpp-security-and-quality.qls",
+   "resolved": "file",
+   "root": "packs/file-standard-332ea50d174d",
+   "sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "source": "file:../qlpacks/standard",
+   "subpath": "cpp-security-and-quality.qls",
+   "version": "1.0.0"
+  },
+  {
+   "default": false,
+   "dependencies": {
+    ".": {
+     "codeql/cpp-queries": "1.6.4 (bundled)",
+     "codeql/java-queries": "1.11.4 (bundled)"
+    }
+   },
+   "families": [],
+   "installed_sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "kind": "candidates",
+   "language": "java",
+   "name": "java-security-and-quality",
+   "path": "packs/file-standard-332ea50d174d/java-security-and-quality.qls",
+   "resolved": "file",
+   "root": "packs/file-standard-332ea50d174d",
+   "sha256": "ac7fa19a77a0e351d192d425de6e85e268e3bd2ad4585387076b81cf15f67c58",
+   "source": "file:../qlpacks/standard",
+   "subpath": "java-security-and-quality.qls",
+   "version": "1.0.0"
+  },
+  {
+   "default": true,
+   "dependencies": {
+    ".": {
+     "codeql/cpp-all": "10.2.0 (bundled)"
+    }
+   },
+   "families": [],
+   "installed_sha256": "5e5988fd14f455e0657c9831b6b2bab54607ff82e42f359b808bf3adb121a4c1",
+   "kind": "candidates",
+   "language": "cpp",
+   "name": "example-cpp",
+   "path": "packs/file-example-cpp-21e6b0a3d723",
+   "resolved": "file",
+   "root": "packs/file-example-cpp-21e6b0a3d723",
+   "sha256": "5e5988fd14f455e0657c9831b6b2bab54607ff82e42f359b808bf3adb121a4c1",
+   "source": "file:../qlpacks/example-cpp",
+   "subpath": null,
+   "version": "1.0.0"
+  }
+ ]
+}

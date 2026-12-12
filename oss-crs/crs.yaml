@@ -1,0 +1,398 @@
+# ParallaxCRS finder (bug-finding): the oss-crs manifest.
+#
+# HOW CONFIGURATION WORKS
+#   Every knob is an environment variable. Three layers; the later one wins:
+#     1. the code's default (given for every knob below);
+#     2. this file's `additional_env` (the uncommented values below);
+#     3. the compose file's entry for this CRS:
+#          crs-finder-parallax:
+#            additional_env:
+#              CRC_FIND_CAP_USD: "30"
+#              CRC_FUZZ_MODE: extended
+#   A compose `additional_env` reaches the build steps too, and overrides
+#   their own values, so build knobs (§ Builds) are set the same way.
+#
+#   Values are strings. Switches: "0" turns the feature off, anything else
+#   leaves it on. Choices (CRC_FUZZ_MODE, CRC_ACCEPT_*, CRC_HARNESS_SCOPE)
+#   fall back to their default on an unknown value and say so in the log.
+#   A commented line shows a knob's default; it is NOT set.
+#
+#   Paths (/work/..., /artifacts/...) are wiring, not tuning; they are listed
+#   at the end of the run phase for completeness. Do not set FUZZ_STATE_DIR:
+#   the adapter keeps its own state under CRC_STATE_ROOT and the two would
+#   split.
+#
+#   cull-core's settings and credentials: docs/cull.md.
+
+name: crs-finder-parallax
+type:
+- bug-finding
+version: 1.0.0
+
+# The prepare phase (oss-crs/build.hcl) builds the cull bundle,
+# parallax-crs-cull-bundle:<version> (oss-crs/dockerfiles/cull-bundle.Dockerfile).
+# It installs cull-core 1.0.0 from its public source and runs
+# `cull fetch --home /opt/cull --lock cull/cull.lock --locked --strict`. The
+# codeql-build step and the runner copy /opt/cull from it and only ever run
+# `cull check --offline --strict` and `cull scan --offline`: cull fetches
+# nothing after prepare, and anything missing fails loudly.
+#
+# cull's settings: optional envs, passed to cull unchanged. Set them in the
+# compose file's additional_env. Unset means cull's defaults run. The contract
+# (formats, the home, the lock) is cull-core's: see docs/cull.md.
+#   CULL_PACKS:                         # query packs, space-separated
+#                                       # `[name=]source` items
+#   CULL_FRONTENDS:                     # front-end plugins, same format
+#   CULL_CONFIG:                        # cull TOML files, `:`-separated, by
+#                                       # paths relative to the repository root
+# Credentials for private sources come from the host .env only, never the
+# compose file: CULL_GITHUB_TOKEN, CULL_REGISTRIES_AUTH, CULL_NETRC. They reach
+# `cull fetch` as BuildKit secrets, handed over as files
+# (/run/secrets/<id>), and never land in an image, a layer, a log or a build
+# arg. With other packs, commit a matching cull/cull.lock (docs/cull.md).
+prepare_phase:
+  hcl: oss-crs/build.hcl
+
+# Four builds of the target, each a separate step. A failed step fails the
+# whole target build.
+target_build_phase:
+# The fuzzing build (the target's own build.sh, with the run's sanitizer):
+# the harness the fuzzer runs, and the post-build source tree for the agent.
+# Knobs (set in the compose additional_env):
+#   CRC_PRUNE_SRC: "1"                  # drop objects, archives, shared libs and
+#                                       # ELF files from the src output and the
+#                                       # coverage build's source copies (curl:
+#                                       # 25 GB of test binaries); "0" = keep.
+- name: build
+  dockerfile: oss-crs/dockerfiles/builder.Dockerfile
+  outputs:
+  - build
+  - src
+# llvm-cov instrumented harnesses: coverage snapshots and boot facts' "reached".
+# Knobs (set in the compose additional_env):
+#   CRC_COVERAGE_LLD: "1"               # link with lld (curl: 6.3 min vs > 45
+#                                       # with GNU ld); "0" = default linker.
+#                                       # A failed lld build retries with GNU ld.
+#   CRC_COVERAGE_LLD_FLAGS: "-fuse-ld=lld"   # written to clang.cfg / clang++.cfg
+- name: coverage-build
+  dockerfile: oss-crs/dockerfiles/coverage-builder.Dockerfile
+  outputs:
+  - coverage
+# -O0 -g3 -fno-inline, same sanitizer: clean stacks for triage and gdb.
+- name: debug-build
+  dockerfile: oss-crs/dockerfiles/debug-builder.Dockerfile
+  outputs:
+  - debug
+# A CodeQL database (crs-trace, boot facts) and cull's static candidates.
+# Knobs (set in the compose additional_env):
+#   CRC_CULL_PHASE: build               # build | run: "run" defers the cull scan
+#                                       # to a background thread in the finder.
+#   CULL_BUDGET_S: "4500"               # cull scan time budget, s (build time
+#                                       # and the run-time fallback scan); a cap:
+#                                       # wireshark's write evidence needs ~2,560 s.
+#   CULL_DISK_CACHE_MB: "10000"         # cap on CodeQL's disk cache (soft:
+#                                       # wireshark peaked ~20 GB under 10000).
+#   CRC_CULL_EXTRA: ""                  # extra candidate packs for the scan,
+#                                       # space-separated names from the home's
+#                                       # lock (CULL_PACKS) or local paths. An
+#                                       # unknown name exits 2.
+#   A missing cull or an incomplete home fails this step.
+#   CULL_HOME: /opt/cull                # wiring, set by the images: the home the
+#                                       # prepare phase fetched; every scan reads
+#                                       # it with --offline. Do not override.
+- name: codeql-build
+  dockerfile: oss-crs/dockerfiles/codeql-builder.Dockerfile
+  outputs:
+  - codeql
+  - cull
+
+crs_run_phase:
+  main:
+    dockerfile: oss-crs/dockerfiles/runner.Dockerfile
+    additional_env:
+      # ---------------------------------------------------------------------
+      # Entrypoint
+      # ---------------------------------------------------------------------
+      # The production entrypoint. Any other one (langgraph, subagents, the
+      # test_* probes) also needs CRS_ENABLE_EXPERIMENTAL_ENTRYPOINTS: "1".
+      CRS_ENTRYPOINT: run_crs
+
+      # ---------------------------------------------------------------------
+      # Models and budget
+      # ---------------------------------------------------------------------
+      # Model ids are the gateway's (required_llms below). With any non-Claude
+      # model the CLI cannot price a round, so a round's spend is capped by
+      # polling LiteLLM instead of --max-budget-usd.
+      ANTHROPIC_MODEL: zai-org/GLM-5.3
+      # The subagents (code-tracer, harness-analyst) run on this model.
+      CLAUDE_CODE_SUBAGENT_MODEL: z-ai/glm-5.3-flash
+      ANTHROPIC_DEFAULT_OPUS_MODEL: zai-org/GLM-5.3
+      ANTHROPIC_DEFAULT_SONNET_MODEL: z-ai/glm-5.3-flash
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: deepseek/deepseek-v4.1-flash
+      ANTHROPIC_DEFAULT_FABLE_MODEL: qwen/qwen3.8-max
+      # CRC_ROUND_MODEL: claude-opus-5   # the finder rounds' model (default:
+      #                                  # unset = ANTHROPIC_MODEL).
+      #                                  # Each round gets CRC_FALLBACK_MODEL as
+      #                                  # the CLI's --fallback-model, so a model
+      #                                  # the gateway does not serve, or an
+      #                                  # overloaded one, falls back within the
+      #                                  # round. A round it declines under a
+      #                                  # guardrail runs again at once on the
+      #                                  # fallback with the same cards; the
+      #                                  # next round tries it again.
+      # CRC_FALLBACK_MODEL: zai-org/GLM-5.3   # default: ANTHROPIC_MODEL
+      # CRC_CARD_SWEEP: "1"             # full mode: once the cull ranking is in,
+      #                                  # the fast model scores the first cards
+      #                                  # of the queue (0-10, windows of 10, no
+      #                                  # tools) beside the rounds; 6+ go first,
+      #                                  # 0 behind the scored head. "0": off
+      # CRC_CARD_SWEEP_N: "100"          # cards scored
+      # CRC_CARD_SWEEP_JOBS: "10"        # windows at a time
+      # CRC_CARD_SWEEP_MAX_S: "2400"     # the sweep stops asking after this
+      # CRC_CARD_SWEEP_WAIT_S: "900"     # round 1 waits this long for a running
+      #                                  # sweep (an orchestrated run is one round)
+      # CRC_CARD_SWEEP_WAIT_MAX_S: "1500" # and on to this while some window
+      #                                  # has been answered
+      # CRC_CARD_SWEEP_STREAM: "0"     # "1": stream the sweep's replies (a
+      #                                  # streamed window cost LiteLLM ~a core)
+      CRC_CARD_SWEEP_WIDE_N: "1000"   # after the head lands, go on to this
+      #                                  # many cards, 100 at a time ("0": off)
+      CRC_CARD_SWEEP_WIDE_JOBS: "4"    # windows at a time in that stage
+      # CRC_EVAL_PIN: ""                 # experiments only, never in a submission:
+      #                                  # comma-separated functions whose best
+      #                                  # card goes to the head of the queue
+      # CRC_TRIAGE_MODEL: z-ai/glm-5.3-flash   # default ANTHROPIC_DEFAULT_SONNET_MODEL
+      CRC_ORCHESTRATE: "1"            # "1": the round's top-level thread
+      #                                  # orchestrates: it reads, dispatches one
+      #                                  # card-worker subagent per card and
+      #                                  # reviews the reports; its Bash, Write
+      #                                  # and Edit are refused (except its notes)
+      # CRC_WORKERS_MAX: "3"             # card-workers at a time (prompt; the
+      #                                  # gate enforces it in background mode)
+      # CRC_WORKERS_BACKGROUND: "1"      # workers run in the background, so the
+      #                                  # orchestrator keeps dispatching while a
+      #                                  # deep-worker works; "0" = foreground
+      #                                  # workers. The round sets
+      #                                  # CRC_DISPATCH_UNTIL (its time limit)
+      #                                  # for the gate itself
+      CRC_WORKER_MODEL: sonnet         # card-worker's model alias: inherit,
+      #                                  # opus (ANTHROPIC_DEFAULT_OPUS_MODEL),
+      #                                  # sonnet (..._SONNET_MODEL). Default
+      #                                  # inherit; sonnet when unpinned
+      # CRC_WORKER_MODEL_PINNED: "1"     # drop a per-dispatch `model` the
+      #                                  # orchestrator asks for. "0": workers
+      #                                  # start on sonnet and the orchestrator
+      #                                  # may ask for opus where it is worth
+      #                                  # the cost (its prompt names the price)
+      # CRC_DEEP_MAX_S: "2700"           # how long a running deep-worker keeps
+      #                                  # its round open past the stall rule
+      # CRC_WORKER_MAX_S: "1500"         # the same for any other worker
+      # CRC_WORKER_GRACE_S: "1200"       # past the round's time limit, how
+      #                                  # long a running worker keeps it open
+      # CRC_DEEP_MIN_S: "2400"           # a deep-worker that stops before this
+      #                                  # without a crash is sent back to test
+      #                                  # its untested hypotheses (0 = off)
+      # CRC_DEEP_HOLDS: "2"              # at most this many times per worker
+      # CRC_FRONTIER: "1"                # each card's coverage frontier (the
+      #                                  # branch the corpus never takes on the
+      #                                  # way to its sink) in the round prompt
+      # CRC_FRONTIER_TIMEOUT_S: "240"    # bound on that corpus replay
+      # CRC_DISPATCH_FACTS_TIMEOUT_S: "150"  # bound on the facts crs-frontier
+      #                                  # adds to a worker dispatch
+      # CRC_FEED_POLL_S: "60"            # how often an orchestrated round checks
+      #                                  # its card feed (cards-next.md)
+      # CRC_FEED_REFRESH_S: "900"        # rewrite the feed at least this often
+      #                                  # (and when the delta sweep completes)
+      # CRC_ORCHESTRATOR_TOOLS: Read,Grep,Glob,Agent,Task,TodoWrite
+      #                                  # what the orchestrator may call itself
+      # CRC_ROUND_MODEL_REFUSALS: "2"    # declined rounds after which the
+      #                                  # fallback runs every remaining round
+      CLAUDE_CODE_EFFORT_LEVEL: high
+      CLAUDE_CODE_ALWAYS_ENABLE_EFFORT: "1"   # apply effort to non-Claude models
+      # Optional OAuth fallback. LiteLLM-mode wrappers clear it so Claude Code
+      # uses the framework-injected proxy instead.
+      CLAUDE_CODE_OAUTH_TOKEN: "${CLAUDE_CODE_OAUTH_TOKEN:-}"
+      # CRC_FIND_CAP_USD: "50"           # total model budget, USD. "0" = no
+      #                                  # model rounds: the fuzzer, promoter
+      #                                  # and evidence work alone (fuzzer-only
+      #                                  # runs). Also capped by LiteLLM's
+      #                                  # max_budget when it is known.
+      # CRC_RESERVE: "0.12"              # share of the cap held back
+      CRC_ROUND_USD: "12"              # spend cap for one round, USD
+      # CRC_MAX_POLICY_REFUSALS: "3"     # this many usage-policy refusals in a
+      #                                  # row end the model rounds
+
+      # ---------------------------------------------------------------------
+      # Rounds and stop rules
+      # ---------------------------------------------------------------------
+      # CRC_ROUND_TIMEOUT_S: "3600"      # wall clock per round, s; "0" = none
+      # CRC_DRY_ROUNDS: (2 delta, 3 full) # after the first find, this many
+      #                                  # rounds in a row with no new stack and
+      #                                  # no new sweep verdict end the rounds;
+      #                                  # "0" = never stop early
+      # CRC_STALL_S: (300 delta, 0 full) # within a round, after the first find:
+      #                                  # end it when nothing new appears for
+      #                                  # this long, s; "0" = off
+      # CRC_MIN_ROUND_S: 900             # ...but not before the round is this
+      #                                  # old, s: a round re-reads the code
+      #                                  # first; "0" = the stall alone
+      # CRC_FEED_INPUTS: "1"             # after each round, coverage-merge the
+      #                                  # inputs it wrote (seed dirs included)
+      #                                  # into the live corpus; "0" = off
+      # CRC_WRAPUP_S: "180"              # a round the finder kills (stall, cap,
+      #                                  # timeout) is resumed for one turn that
+      #                                  # writes notes.md and sweep verdicts
+      #                                  # at most this long; "0" = off
+      # CRC_WRAPUP_TURNS: "6"            # ...and this many turns
+      # CRC_WRAPUP_USD: "0.5"            # ...and this much spend
+      # The decisions live in cc-fuzzer-core's stoprules:
+      # CRC_STEP_POLICY: parity          # parity | evidence. parity = the rules
+      #                                  # above. evidence: open delta targets
+      #                                  # keep rounds
+      #                                  # from counting dry and double the stall,
+      #                                  # and stopped rounds reopen on new
+      #                                  # evidence (a new stack, or 5% corpus
+      #                                  # growth) while budget remains
+      # CRC_REOPEN_MAX: "2"              # most reopenings (evidence policy)
+      # CRC_GIVE_UP_AFTER_S: "0"         # once the model rounds have stopped,
+      #                                  # exit cleanly after this long with no new
+      #                                  # stack and no corpus growth; ends the
+      #                                  # run early. "0" = never (default)
+      # CRC_MIN_RUN_S: "7200"            # never give up before this, s
+      # AGENT_TIMEOUT: "0"               # not used by run_crs (CRC_ROUND_TIMEOUT_S
+      #                                  # applies); experimental entrypoints only
+
+      # ---------------------------------------------------------------------
+      # Fuzzer
+      # ---------------------------------------------------------------------
+      # designated: the challenge's harness only (the default). extended: the project's other harnesses and
+      # drivers the agent writes are allowed for discovery; it opens the
+      # harness-scope gate unless CRC_HARNESS_SCOPE is set. A PoV still counts
+      # only when it crashes the designated harness (the promoter checks).
+      CRC_FUZZ_MODE: designated
+      # CRC_SOURCE_SEEDS: "1"            # merge the source tree's sample inputs
+      #                                  # into the corpus once a run (coverage
+      #                                  # decides which are inputs); "0" = off.
+      #                                  # (file: 2.6x coverage, libssh2: 1.6x)
+      # The libFuzzer seed (1337), the per-input timeout (25 s, the scorer's)
+      # and the jobs (one per core of OSS_CRS_CPUSET) are fixed, not knobs.
+
+      # ---------------------------------------------------------------------
+      # Promotion and submission policy
+      # ---------------------------------------------------------------------
+      # Every crash goes through triage (replay, minimize, libCRS run-pov on
+      # the base build) and this policy before anything is submitted.
+      # CRC_SITE_MAX: "2"                # PoVs per crash site; after the first,
+      #                                  # only a strictly smaller input
+      # CRC_ACCEPT_HANGS: delta          # off | delta | all: submit confirmed
+      #                                  # hangs (> 25 s): never, delta runs
+      #                                  # only, or full scans too. Only where
+      #                                  # the harness's .options let hangs
+      #                                  # score, with a frame in the target.
+      # CRC_ACCEPT_OOMS: delta           # off | delta | all: the same for OOMs
+      # CRC_HANG_OOM_CANDIDATES: "12"    # timeout-*/oom-* files looked at a run
+      # CRC_HANG_OOM_TRIAGES: "8"        # full triages of them a run
+      # CRC_HANG_OOM_SUBMITS: "2"        # submissions of them a run
+      # CRC_ORACLE_TIMEOUT_S: "180"      # libCRS run-pov verdict timeout, s
+
+      # ---------------------------------------------------------------------
+      # Delta mode
+      # ---------------------------------------------------------------------
+      # CRC_SWEEP: "1"                   # checklist of changed sinks; a round
+      #                                  # cannot end with items open (the Stop
+      #                                  # gate blocks at most 3 times); "0" = off
+      # CRC_BASECHECK: "1"               # rebuild the pre-delta tree so an
+      #                                  # out-of-diff crash that does not occur
+      #                                  # there is accepted as introduced
+      # CRC_BASECHECK_WAIT_S: "900"      # how long a triage waits for it, s
+      # CRC_DELTA_FALLBACK: "1"          # if nothing was submitted after
+      #                                  # CRC_FALLBACK_AFTER_S, submit the best
+      #                                  # withheld out-of-diff sites; "0" = off
+      # CRC_FALLBACK_SITES: "2"          # most sites the fallback submits
+      # Seconds after the finder starts (code default 2400); 20160 is ~70% of
+      # an 8-hour run (28800 s). Scale it to your run's timeout.
+      CRC_FALLBACK_AFTER_S: "20160"
+
+      # ---------------------------------------------------------------------
+      # Evidence for the agent
+      # ---------------------------------------------------------------------
+      # CRC_COVERAGE_EVERY_S: "1800"     # coverage snapshot interval, s; "0" = off
+      # CRC_BOOT_FACTS: "1"              # reach, call path and sinks per target
+      #                                  # in every round's prompt; "0" = off
+      # CRC_BOOT_FACTS_MAX: "10"         # targets that get facts
+      # CRC_BOOT_FACTS_WAIT_S: "180"     # round 1 waits this long for the first 3
+
+      # ---------------------------------------------------------------------
+      # Agent harness: hooks, scope, subagents
+      # ---------------------------------------------------------------------
+      # CRC_GOVERNOR_READS: "30"         # after this many reading calls with no
+      #                                  # input run, nudge the agent to run one;
+      #                                  # "0" = hook not installed
+      # CRC_GOVERNOR_LOG: (set by the finder) # one JSON line per nudge,
+      #                                  # <work>/governor.jsonl; rounds report
+      #                                  # their count
+      # CRC_HARNESS_SCOPE: designated    # designated | any: deny commands that
+      #                                  # run another harness (any other value
+      #                                  # keeps the scope). Set by CRC_FUZZ_MODE.
+      # CRC_SUBAGENTS: "1"               # install code-tracer, harness-analyst
+      # CRC_PROTECTED_DIRS: ""           # extra dirs no agent may write
+      #                                  # (":"-separated; /artifacts/povs and
+      #                                  # /patches always are)
+      # CRC_STREAM_FIX: "1"             # repair LiteLLM's repeated stream events
+      #                                  # (a loopback proxy in front of the LLM
+      #                                  # URL); Claude Code 2.1.285 otherwise
+      #                                  # reports "response stream was
+      #                                  # malformed". "0" = connect directly
+      # The duplicate-call guard (crc-dedup-hook) is always installed.
+      # crc-promote-pov and the replays can outlast Claude Code's 2-minute
+      # default Bash timeout.
+      BASH_DEFAULT_TIMEOUT_MS: "600000"
+      BASH_MAX_TIMEOUT_MS: "1800000"
+      # Set by the CRS if unset (override here):
+      # CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS: "6000"   # CLI default 25000
+      # CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50"             # compact near 90k
+      # CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+
+      # ---------------------------------------------------------------------
+      # Builds the finder triggers
+      # ---------------------------------------------------------------------
+      # Patched rebuilds (libCRS apply-patch-build) go through the fuzzing
+      # builder; this CRS has several, and the default exports no binaries.
+      CRC_REBUILD_BUILDER: build
+
+      # ---------------------------------------------------------------------
+      # Paths (wiring; change only together with the mounts)
+      # ---------------------------------------------------------------------
+      # Crashes and agent PoVs are candidates; only the promoter writes
+      # /artifacts/povs. The finder sets this from CRC_POV_CANDIDATES at boot.
+      CRS_POV_DIR: /work/pov-candidates
+      # CRC_POV_CANDIDATES: /work/pov-candidates   CRC_POV_OUT: /artifacts/povs
+      # CRC_STATE_ROOT: /work/cc-fuzzer            CRC_RESPONSES: /work/crc-responses
+      # CRC_OUT: /out          CRC_DEBUG_BUILD: /work/debug-build
+      # CRC_CODEQL_DB: /work/codeql/db             CRC_CULL_OUT: /work/cull
+      # CRS_CORPUS_DIR: /artifacts/corpus          CRS_SEED_DIR: /work/seeds
+      # CRS_FUZZ_RUNDIR: /work/agent/fuzz          CRC_LIBCRS: libCRS
+
+supported_target:
+  mode:
+  - full
+  - delta
+  language:
+  - c
+  - c++
+  # undefined: UBSan targets. Reports are accepted as crashes there, the replay
+  # silences unsigned wrap-around as the scorer does, and the prompt names
+  # UBSan's bug classes.
+  sanitizer:
+  - address
+  - undefined
+  architecture:
+  - x86_64
+  fuzzing_engine:
+  - libfuzzer
+
+required_llms:
+- zai-org/GLM-5.3
+- z-ai/glm-5.3-flash
+- deepseek/deepseek-v4.1-flash
+- qwen/qwen3.8-max

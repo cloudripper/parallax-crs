@@ -1,0 +1,64 @@
+#!/bin/bash
+#
+# Coverage build: llvm-cov-instrumented harnesses for coverage feedback/reports.
+# Output path must match the `coverage-build` step in oss-crs/crs.yaml.
+#
+# Links with lld, through a clang config file beside the compiler (clang.cfg,
+# clang++.cfg). GNU ld is pathologically slow on coverage-instrumented static
+# libraries: curl's coverage build spent 8-13 min on each of ~300 OpenSSL test
+# links and was stopped after 2 h 40 min; with lld the whole build takes 6.3
+# min. A config file reaches every clang/clang++ link whatever the
+# build system does with LDFLAGS, and clang does not report its options as
+# unused, so -Werror compiles are unaffected.
+#
+# A failed coverage build fails the whole target build, so lld must never cost
+# one: if the build fails with lld, $SRC, $WORK and $OUT are restored from
+# copies taken before it and the build runs again with the default linker.
+# If that fails too, the output is skipped and the step succeeds: the run's
+# coverage tools fall back to the asan build and report no profile. (nginx's
+# configure, for one, rejects the harness's -Wl,--wrap= link options once the
+# profile runtime is linked in.)
+#   CRC_COVERAGE_LLD=0          skip lld
+#   CRC_COVERAGE_LLD_FLAGS      the config file's contents (default -fuse-ld=lld)
+#
+set -e
+
+cfg_dir=$(dirname "$(command -v clang)")
+lld_on()  { for d in clang clang++; do echo "${CRC_COVERAGE_LLD_FLAGS:--fuse-ld=lld}" > "$cfg_dir/$d.cfg"; done; }
+lld_off() { rm -f "$cfg_dir/clang.cfg" "$cfg_dir/clang++.cfg"; }
+
+here=$PWD          # the image's WORKDIR, usually inside $SRC
+built=0
+if [ "${CRC_COVERAGE_LLD:-1}" != 0 ] && command -v ld.lld >/dev/null 2>&1; then
+  keep=$(mktemp -d)
+  for d in "${SRC:?}" "${WORK:?}" "${OUT:?}"; do
+    cp -a "$d" "$keep/$(basename "$d")"
+  done
+  lld_on
+  if SANITIZER=coverage compile; then
+    built=1
+  else
+    echo "compile_coverage: the build failed with lld; retrying with the default linker" >&2
+    # restore contents, not the directories: correct for a mount point too
+    for d in "$SRC" "$WORK" "$OUT"; do
+      find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+      cp -a "$keep/$(basename "$d")/." "$d/"
+    done
+    # the old working directory was deleted with $SRC's contents: without this
+    # cd the retry runs in a directory that no longer exists (getcwd fails)
+    cd "$here"
+  fi
+  lld_off
+  rm -rf "$keep"
+fi
+if [ "$built" != 1 ] && ! SANITIZER=coverage compile; then
+  echo "compile_coverage: the coverage build failed; no coverage build (the run uses the asan build)" >&2
+  libCRS skip-build-output coverage
+  exit 0
+fi
+
+# oss-fuzz's compile copies $SRC and $WORK into $OUT for coverage reports, built
+# objects and binaries included (curl: 15.5 GB); the reports need only the text
+# (prune_build_artifacts). The harnesses at the top of $OUT are not touched.
+prune_build_artifacts "$OUT$SRC" "$OUT$WORK" || echo "compile_coverage: prune failed; output submitted as is" >&2
+libCRS submit-build-output "$OUT" coverage

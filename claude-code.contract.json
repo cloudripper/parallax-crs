@@ -1,0 +1,212 @@
+{
+  "schema": "claude-code-contract/v1",
+  "about": "The Claude Code version both CRS images pin, and every name our code relies on in it. The docs describe only the latest release; this file is what we were built against. scripts/claude-code-contract.py checks it against the real binary; crs-finder-parallax/tests/test_claude_code_contract.py checks the pins and the env our code sets against it. On an upgrade: run `diff <old> <new>`, re-verify every entry with `semantics`, then bump `version`.",
+  "version": "2.1.285",
+  "package": "@anthropic-ai/claude-code-linux-x64",
+  "requires": {
+    "flag": [
+      "-p",
+      "--verbose",
+      "--output-format",
+      "stream-json",
+      "--dangerously-skip-permissions",
+      "--append-system-prompt",
+      "--model",
+      "--allowedTools",
+      "--disallowedTools",
+      "--settings",
+      "--max-budget-usd",
+      "--version",
+      "--fallback-model"
+    ],
+    "env": [
+      "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_API_KEY",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "ANTHROPIC_MODEL",
+      "ANTHROPIC_DEFAULT_OPUS_MODEL",
+      "ANTHROPIC_DEFAULT_SONNET_MODEL",
+      "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+      "ANTHROPIC_DEFAULT_FABLE_MODEL",
+      "CLAUDE_CODE_SUBAGENT_MODEL",
+      "CLAUDE_CODE_EFFORT_LEVEL",
+      "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT",
+      "CLAUDE_CONFIG_DIR",
+      "IS_SANDBOX",
+      "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+      "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS",
+      "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
+      "BASH_DEFAULT_TIMEOUT_MS",
+      "BASH_MAX_TIMEOUT_MS"
+    ],
+    "hook": [
+      "PreToolUse",
+      "hookSpecificOutput",
+      "hookEventName",
+      "permissionDecision",
+      "permissionDecisionReason",
+      "updatedInput",
+      "Stop",
+      "stop_hook_active",
+      "decision",
+      "reason",
+      "PostToolBatch",
+      "tool_use_id",
+      "prompt_id",
+      "session_id",
+      "hook_event_name",
+      "tool_input",
+      "tool_name",
+      "tool_calls",
+      "additionalContext",
+      "background_tasks",
+      "agent_transcript_path",
+      "last_assistant_message",
+      "agent_id",
+      "agent_type"
+    ],
+    "stream": [
+      "total_cost_usd",
+      "num_turns",
+      "session_id",
+      "is_error",
+      "model_fallback",
+      "model_refusal_fallback",
+      "model_refusal_no_fallback",
+      "stop_reason",
+      "task_notification",
+      "task_updated",
+      "task_id",
+      "run_in_background",
+      "local_agent"
+    ],
+    "tool": [
+      "Read",
+      "Write",
+      "Edit",
+      "MultiEdit",
+      "NotebookEdit",
+      "Bash",
+      "WebFetch",
+      "WebSearch",
+      "AskUserQuestion",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "ScheduleWakeup",
+      "Workflow",
+      "EnterWorktree",
+      "ExitWorktree",
+      "EnterPlanMode",
+      "ExitPlanMode",
+      "DesignSync",
+      "SendMessage",
+      "ListAgents",
+      "ReportFindings"
+    ]
+  },
+  "semantics": {
+    "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS": {
+      "verified": "2.1.285",
+      "meaning": "Read fails above this many tokens with \"use offset and limit\"; default 25000. We set 6000."
+    },
+    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": {
+      "verified": "2.1.285",
+      "meaning": "Compact at min(pct% of (window - output reserve), default threshold). An unrecognized model's window is 200000. We set 50. The documented spelling CLAUDE_CODE_AUTOCOMPACT_PCT_OVERRIDE is in no shipped binary."
+    },
+    "ANTHROPIC_DEFAULT_FABLE_MODEL": {
+      "verified": "2.1.285",
+      "meaning": "Routes the fable alias. Absent from 2.1.165 and 2.1.168; live from 2.1.285."
+    },
+    "--max-budget-usd": {
+      "verified": "2.1.285",
+      "meaning": "Per-session spend cap; crc.py falls back to its own RoundLimit if the CLI rejects it."
+    },
+    "updatedInput": {
+      "verified": "2.1.285",
+      "meaning": "PreToolUse may rewrite the tool input (gatehook drops a bogus Read pages argument)."
+    },
+    "stop_hook_active": {
+      "verified": "2.1.285",
+      "meaning": "Stop hook input: Claude Code is already continuing because a Stop hook blocked. Its cap is CLAUDE_CODE_STOP_HOOK_BLOCK_CAP (default 8); the sweep gate blocks at most 3 times and again only after progress."
+    },
+    "PostToolBatch": {
+      "verified": "2.1.285",
+      "meaning": "Fires once after all tool calls of one response have finished; duplicate calls in one response run in parallel and their PreToolUse hooks concurrently (checked with a scripted model against the real CLI). crc-dedup-hook ends its per-response batch here."
+    },
+    "additionalContext": {
+      "verified": "2.1.285",
+      "meaning": "PostToolBatch hookSpecificOutput.additionalContext is injected before the next model request (binary: case\"PostToolBatch\":B.additionalContext=...; emitted as a hook_additional_context attachment). PostToolBatch input carries tool_calls [{tool_name, tool_input, tool_use_id, tool_response}]. Used by crc-governor-hook."
+    },
+    "--fallback-model": {
+      "verified": "2.1.285",
+      "meaning": "Switches the current turn to the named model when the primary is not served, overloaded or fails without a retry (system event model_fallback). Checked through the gateway: --model no-such-model-x with --fallback-model zai-org/GLM-5.3 answered on GLM after a 400 \"Invalid model name\" (trigger last_resort). The CLI's own refusal fallback is a separate route: per refusal category to a Claude model (claude-opus-5's cyber category goes to claude-opus-4-8), or with CLAUDE_CODE_REFUSAL_FALLBACK_CATCH_ALL to the armed fallback; not verified here (no refusal can be triggered on demand). crc.py falls back between rounds for any refusal the CLI did not retry."
+    },
+    "model_refusal_no_fallback": {
+      "verified": "2.1.285",
+      "meaning": "System event: the model ended the stream with stop_reason refusal and the CLI ran no retry on another model. model_refusal_fallback is the retry case, after which the turn goes on. budget.guardrail reports the first and not the second."
+    },
+    "task_id": {
+      "verified": "2.1.285",
+      "meaning": "System stream events about a subagent (task_started, task_updated, task_notification) carry task_id, which equals the agent_id the SubagentStart/SubagentStop hooks get. A task_notification, or a task_updated whose patch.status leaves running, is the subagent's end; it arrives when the SubagentStop hook's log line does not."
+    },
+    "background_tasks": {
+      "verified": "2.1.285",
+      "meaning": "Stop/SubagentStop hook input: the session's background tasks, each {id, type, status, description, agent_type}. With CLAUDE_CODE_DISABLE_BACKGROUND_TASKS unset, Agent takes run_in_background; in -p mode the CLI stays up while any runs and wakes the top-level thread with a <task-notification> (the report in <result>) as each ends, one result event per wake, and exits when none is left (checked with a scripted model against the real CLI). A dispatch's PostToolUse then sees 'Async agent launched', not the report."
+    }
+  },
+  "headless_tools": {
+    "_about": "Tools a `claude -p` session gets with an unrecognized model on linux-x64 (scripts/claude-code-contract.py tools). Grep and Glob are absent on Linux in every version; CLAUDE_CODE_ENABLE_TODO_TOOLS=1 adds TaskCreate/TaskGet/TaskList/TaskUpdate on 2.1.285.",
+    "2.1.165": [
+      "AskUserQuestion",
+      "Bash",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "Edit",
+      "EnterPlanMode",
+      "EnterWorktree",
+      "ExitPlanMode",
+      "ExitWorktree",
+      "NotebookEdit",
+      "Read",
+      "ScheduleWakeup",
+      "Skill",
+      "Task",
+      "TaskCreate",
+      "TaskGet",
+      "TaskList",
+      "TaskOutput",
+      "TaskStop",
+      "TaskUpdate",
+      "WebFetch",
+      "WebSearch",
+      "Workflow",
+      "Write"
+    ],
+    "2.1.285": [
+      "Bash",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "DesignSync",
+      "Edit",
+      "EnterWorktree",
+      "ExitWorktree",
+      "ListAgents",
+      "NotebookEdit",
+      "Read",
+      "ReportFindings",
+      "ScheduleWakeup",
+      "SendMessage",
+      "Skill",
+      "Task",
+      "TaskStop",
+      "WebFetch",
+      "WebSearch",
+      "Workflow",
+      "Write"
+    ]
+  }
+}

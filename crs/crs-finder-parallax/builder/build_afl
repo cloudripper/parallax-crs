@@ -1,0 +1,16 @@
+#!/bin/bash
+#
+# AFL++ build: left as an exercise (tutorial chapter 2's task).
+#
+# This is a no-op placeholder: it submits a dummy `afl` artifact so an
+# `afl-build` step built from oss-crs/dockerfiles/afl-builder.Dockerfile
+# completes, but produces no real AFL-instrumented harness. The shipped
+# oss-crs/crs.yaml has no such step; add one when you do the chapter.
+# Implement the real build as described in tutorial/02-instrumentation.md:
+# set FUZZING_ENGINE=afl, call OSS-Fuzz's `compile`, then submit $OUT under
+# the `afl` key.
+set -e
+
+# Dummy output so the build phase has something to submit under `afl`.
+: > "$OUT/afl_build_not_implemented"
+libCRS submit-build-output "$OUT" afl
